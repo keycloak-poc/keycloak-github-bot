@@ -1,4 +1,4 @@
-package org.keycloak.gh.bot.jira;
+package org.keycloak.gh.bot.security.jira;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -34,15 +34,16 @@ public class JiraAdapter {
             @ConfigProperty(name = "jira.url") Optional<String> jiraUrl,
             @ConfigProperty(name = "jira.pat") Optional<String> jiraToken,
             @ConfigProperty(name = "bot.jira.timeout", defaultValue = "10s") Duration timeout) {
+        this(jiraUrl.orElse(null), jiraToken.orElse(null), timeout,
+                HttpClient.newBuilder().connectTimeout(timeout).build());
+    }
 
-        this.jiraUrl = jiraUrl.orElse(null);
-        this.jiraToken = jiraToken.orElse(null);
+    // Protected constructor for Unit Testing
+    protected JiraAdapter(String jiraUrl, String jiraToken, Duration timeout, HttpClient client) {
+        this.jiraUrl = jiraUrl;
+        this.jiraToken = jiraToken;
         this.timeout = timeout;
-
-        // Build client with the configured timeout for connections
-        this.client = HttpClient.newBuilder()
-                .connectTimeout(timeout)
-                .build();
+        this.client = client;
     }
 
     public record JiraIssue(String key, String summary, String description) {}
@@ -54,6 +55,7 @@ public class JiraAdapter {
         }
 
         try {
+            // JQL: search for summary or description containing the CVE ID
             String jql = String.format(
                     "project IN (RHBK, RHSSO) AND status IN (Open, Reopened, New, Review) AND (summary ~ \"%s\" OR description ~ \"%s\")",
                     cveId, cveId
@@ -66,7 +68,7 @@ public class JiraAdapter {
                     .uri(uri)
                     .header("Authorization", "Bearer " + jiraToken)
                     .header("Accept", "application/json")
-                    .timeout(timeout) // Apply timeout to the request as well
+                    .timeout(timeout)
                     .GET()
                     .build();
 
@@ -91,7 +93,7 @@ public class JiraAdapter {
             JsonObject root = JsonParser.parseString(jsonBody).getAsJsonObject();
             JsonArray issues = root.getAsJsonArray("issues");
 
-            if (issues == null || issues.size() == 0) {
+            if (issues == null || issues.isEmpty()) {
                 return Optional.empty();
             }
 

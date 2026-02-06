@@ -19,10 +19,9 @@ public class JiraProcessor {
     private static final String DESCRIPTION_HEADER = "## Description\n\n";
 
     @Inject GitHubAdapter github;
+    @Inject JiraAdapter jira;       // Removed incorrect package prefix
     @Inject
-    org.keycloak.gh.bot.jira.JiraAdapter jira;
-    @Inject
-    org.keycloak.gh.bot.jira.JiraIssueParser parser;
+    org.keycloak.gh.bot.security.jira.JiraIssueParser parser; // Removed incorrect package prefix
 
     public void processJiraUpdates() {
         if (github.isAccessDenied()) return;
@@ -50,10 +49,10 @@ public class JiraProcessor {
         String cveId = matcher.group();
         LOG.debugf("Checking Jira for %s (Issue #%d)", cveId, issue.getNumber());
 
-        Optional<org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue> jiraMatch = jira.findIssueByCve(cveId);
+        Optional<JiraAdapter.JiraIssue> jiraMatch = jira.findIssueByCve(cveId);
 
         if (jiraMatch.isPresent()) {
-            org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue jiraIssue = jiraMatch.get();
+            JiraAdapter.JiraIssue jiraIssue = jiraMatch.get();
             try {
                 updateGithubIssue(issue, cveId, jiraIssue);
             } catch (IOException e) {
@@ -62,7 +61,7 @@ public class JiraProcessor {
         }
     }
 
-    private void updateGithubIssue(GHIssue issue, String cveId, org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue jiraIssue) throws IOException {
+    private void updateGithubIssue(GHIssue issue, String cveId, JiraAdapter.JiraIssue jiraIssue) throws IOException {
         String newTitle = parser.parseTitle(jiraIssue.summary());
         String extractedDesc = parser.parseDescription(jiraIssue.description());
 

@@ -1,4 +1,4 @@
-package org.keycloak.gh.bot.jira;
+package org.keycloak.gh.bot.security.jira;
 
 import jakarta.enterprise.context.ApplicationScoped;
 import org.keycloak.gh.bot.security.common.Constants;
@@ -9,11 +9,11 @@ import java.util.regex.Pattern;
 @ApplicationScoped
 public class JiraIssueParser {
 
-    // Removed redundant local CVE_PATTERN
     private static final Pattern BUILD_SUFFIX = Pattern.compile("\\[.*?\\]$");
 
     // Generic Prefix Regex:
-    // Matches any sequence of chars (alphanumeric, dash, dot, slash) ending in a colon.
+    // Matches any sequence of chars (alphanumeric, dash, dot, slash) ending in a colon followed by whitespace.
+    // Examples: "Keycloak: ", "rhbk/keycloak-rhel9: "
     private static final Pattern GENERIC_PREFIX = Pattern.compile("^([\\w\\-\\.\\/]+):\\s+");
 
     // Description extraction markers
@@ -82,8 +82,9 @@ public class JiraIssueParser {
             }
 
             if (insideFlaw) {
-                // Heuristic: Skip title repetition (short lines or starts with Product:)
-                if (flawContent.isEmpty() && (trimmed.startsWith("Keycloak:") || trimmed.length() < 100)) {
+                // Heuristic: Skip the first line ONLY if it looks like a repeated title (Product: Title)
+                // We use GENERIC_PREFIX to identify lines starting with "Keycloak: ", "RHBK: ", etc.
+                if (flawContent.isEmpty() && GENERIC_PREFIX.matcher(trimmed).lookingAt()) {
                     continue;
                 }
                 flawContent.append(line).append("\n");
