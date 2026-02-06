@@ -13,7 +13,6 @@ import org.keycloak.gh.bot.utils.Throttler;
 import org.kohsuke.github.GHIssue;
 
 import java.io.IOException;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -34,13 +33,37 @@ public class MailProcessorTest {
     @InjectMock GitHubAdapter githubAdapter;
     @InjectMock Throttler throttler;
 
-    @ConfigProperty(name = "email.target.secalert") String secAlertEmail;
+    @ConfigProperty(name = "email.sender.secalert") String secAlertEmail;
     @ConfigProperty(name = "google.group.target") String targetGroup;
     @ConfigProperty(name = "gmail.user.email") String botEmail;
 
     @BeforeEach
     public void setup() throws IOException {
         when(githubAdapter.isAccessDenied()).thenReturn(false);
+    }
+
+    // --- NEW TEST CASE ---
+    @Test
+    public void testCreateNewIssueFromEmailWithEmptySubject() throws IOException {
+        String threadId = "thread-empty-subject";
+        // Message with empty subject
+        Message message = createMockMessage(threadId, "", "Body", "external@user.com");
+
+        when(gmailAdapter.fetchUnreadMessages(anyString())).thenReturn(List.of(message));
+        when(gmailAdapter.getMessage(message.getId())).thenReturn(message);
+        when(gmailAdapter.getBody(message)).thenReturn("Body");
+
+        // Return empty Subject in headers
+        when(gmailAdapter.getHeadersMap(message)).thenReturn(Map.of("From", "external@user.com", "To", targetGroup, "Subject", ""));
+
+        when(githubAdapter.findOpenEmailIssueByThreadId(threadId)).thenReturn(Optional.empty());
+        GHIssue newIssue = mock(GHIssue.class);
+        when(githubAdapter.createSecurityIssue(anyString(), anyString(), anyString())).thenReturn(newIssue);
+
+        mailProcessor.processUnreadEmails();
+
+        // Verify fallback title "(No Subject)" is used
+        verify(githubAdapter).createSecurityIssue(eq("(No Subject)"), anyString(), eq(Constants.SOURCE_EMAIL));
     }
 
     @Test
@@ -109,8 +132,6 @@ public class MailProcessorTest {
         verify(gmailAdapter).markAsRead(message.getId());
     }
 
-    // --- CVE Update Logic Tests ---
-
     @Test
     public void testCveUpdatePlaceholderFromSecAlert() throws IOException {
         String threadId = "thread-123";
@@ -158,13 +179,11 @@ public class MailProcessorTest {
         ));
 
         GHIssue existingIssue = mock(GHIssue.class);
-        // The title has an incorrect/old CVE ID
         when(existingIssue.getTitle()).thenReturn(oldCve + " Critical RCE");
         when(githubAdapter.findOpenEmailIssueByThreadId(threadId)).thenReturn(Optional.of(existingIssue));
 
         mailProcessor.processUnreadEmails();
 
-        // Verify that the OLD CVE was replaced by the NEW CVE
         verify(githubAdapter).updateTitleAndLabels(existingIssue, newCve + " Critical RCE", Constants.KIND_CVE);
     }
 

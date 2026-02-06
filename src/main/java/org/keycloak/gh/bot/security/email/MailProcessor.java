@@ -30,7 +30,6 @@ public class MailProcessor {
     @ConfigProperty(name = "gmail.user.email") String botEmail;
 
     @ConfigProperty(name = "email.sender.secalert") String secAlertEmail;
-    // New: Configurable Jira sender
     @ConfigProperty(name = "email.sender.jira", defaultValue = "jira-issues@redhat.com") String jiraSenderEmail;
 
     @Inject GmailAdapter gmail;
@@ -69,7 +68,13 @@ public class MailProcessor {
             }
 
             String threadId = msg.getThreadId();
-            String subject = headers.getOrDefault("Subject", "");
+
+            // --- FIX: Handle empty subjects to prevent GitHub 422 error ---
+            String subject = headers.getOrDefault("Subject", "").trim();
+            if (subject.isEmpty()) {
+                subject = "(No Subject)";
+            }
+
             String cleanBody = sanitizeBody(gmail.getBody(msg)).orElse("(No content)");
 
             Optional<GHIssue> existingIssue = github.findOpenEmailIssueByThreadId(threadId);
@@ -91,7 +96,6 @@ public class MailProcessor {
     }
 
     private void processCveUpdates(GHIssue issue, String from, String body) throws IOException {
-        // Trusted sources that are allowed to update the CVE ID
         boolean isSecAlert = from != null && secAlertEmail != null && from.contains(secAlertEmail);
         boolean isJira = from != null && jiraSenderEmail != null && from.contains(jiraSenderEmail);
 
@@ -102,13 +106,10 @@ public class MailProcessor {
                 String currentTitle = issue.getTitle();
 
                 if (currentTitle != null) {
-                    // Case 1: Replace placeholder CVE-TBD
                     if (currentTitle.contains(Constants.CVE_TBD_PREFIX)) {
                         String newTitle = currentTitle.replace(Constants.CVE_TBD_PREFIX, newCveId);
                         github.updateTitleAndLabels(issue, newTitle, Constants.KIND_CVE);
-                    }
-                    // Case 2: Correction - Replace an existing CVE ID if it differs
-                    else {
+                    } else {
                         Matcher titleMatcher = Constants.CVE_PATTERN.matcher(currentTitle);
                         if (titleMatcher.find()) {
                             String oldCveId = titleMatcher.group();

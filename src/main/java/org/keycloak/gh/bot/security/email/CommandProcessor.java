@@ -35,7 +35,7 @@ public class CommandProcessor {
     private static final Pattern SECALERT_THREAD_ID_PATTERN = Pattern.compile(Pattern.quote(Constants.SECALERT_THREAD_ID_PREFIX) + "\\s*([a-f0-9]+)");
 
     @ConfigProperty(name = "google.group.target") String targetGroup;
-    @ConfigProperty(name = "email.target.secalert") String secAlertEmail;
+    @ConfigProperty(name = "email.sender.secalert") String secAlertEmail;
 
     @Inject GitHubAdapter github;
     @Inject CommandParser parser;

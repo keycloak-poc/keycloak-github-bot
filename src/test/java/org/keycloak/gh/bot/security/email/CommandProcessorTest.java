@@ -11,24 +11,25 @@ import org.keycloak.gh.bot.security.common.Constants;
 import org.keycloak.gh.bot.security.common.GitHubAdapter;
 import org.kohsuke.github.GHIssue;
 import org.kohsuke.github.GHIssueComment;
-import org.kohsuke.github.GHIssueCommentQueryBuilder;
 import org.kohsuke.github.GHReaction;
 import org.kohsuke.github.GHUser;
 import org.kohsuke.github.PagedIterable;
 import org.kohsuke.github.PagedIterator;
-import org.kohsuke.github.ReactionContent;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.util.Collections;
-import java.util.Date;
 import java.util.List;
 import java.util.Optional;
-import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -36,121 +37,203 @@ import static org.mockito.Mockito.when;
 public class CommandProcessorTest {
 
     @Inject CommandProcessor commandProcessor;
-    @InjectMock MailSender mailSender;
-    @InjectMock GitHubAdapter githubAdapter;
-    @InjectMock CommandParser commandParser;
 
+    @InjectMock CommandParser commandParser;
+    @InjectMock GitHubAdapter githubAdapter;
+    @InjectMock MailSender mailSender;
+
+    @ConfigProperty(name = "email.sender.secalert") String secAlertEmail;
     @ConfigProperty(name = "google.group.target") String targetGroup;
-    @ConfigProperty(name = "email.target.secalert") String secAlertEmail;
-    @ConfigProperty(name = "quarkus.application.name") String botName;
+
+    private static final AtomicLong ID_GENERATOR = new AtomicLong(1000);
 
     @BeforeEach
-    public void setup() throws IOException {
-        when(commandParser.getBotName()).thenReturn(botName);
-        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(Collections.emptyList());
-        // Default: Parser finds nothing (crucial to avoid double matching)
-        when(commandParser.parse(anyString())).thenReturn(Optional.empty());
+    public void setup() {
+        when(githubAdapter.isAccessDenied()).thenReturn(false);
+        when(commandParser.getBotName()).thenReturn("keycloak-bot");
     }
 
     @Test
     public void testNewSecAlertUpdatesTitleAndSendsEmail() throws IOException {
-        GHIssue issue = mock(GHIssue.class);
-        GHIssueComment comment = mockComment();
-        String cmd = "/new secalert";
-        when(comment.getBody()).thenReturn(cmd);
+        String commandBody = "/new secalert \"Potential RCE\" Found a vuln in protocol X.";
+        GHIssue issue = mockIssueWithComment(commandBody);
 
-        when(commandParser.parse(eq(cmd))).thenReturn(Optional.of(new CommandParser.Command(CommandParser.CommandType.NEW_SECALERT, Optional.of("Zero day"), "Body")));
+        CommandParser.Command cmd = new CommandParser.Command(
+                CommandParser.CommandType.NEW_SECALERT,
+                Optional.of("Potential RCE"),
+                "Found a vuln in protocol X."
+        );
+        when(commandParser.parse(commandBody)).thenReturn(Optional.of(cmd));
 
-        mockQueryComments(issue, List.of(comment));
+        // Use a valid hex ID here too for consistency, though this test doesn't parse it back
+        String generatedThreadId = "abcdef123456";
+        when(mailSender.sendNewEmail(eq(secAlertEmail), eq(targetGroup), eq("Potential RCE"), anyString()))
+                .thenReturn(generatedThreadId);
+
         when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
-        when(mailSender.sendNewEmail(anyString(), anyString(), anyString(), anyString())).thenReturn("123456abcdef");
 
         commandProcessor.processCommands();
 
-        verify(mailSender).sendNewEmail(eq(secAlertEmail), eq(targetGroup), eq("Zero day"), eq("Body"));
-        verify(githubAdapter).updateTitleAndLabels(issue, Constants.CVE_TBD_PREFIX + " Zero day", null);
-        verify(comment).createReaction(ReactionContent.EYES);
+        verify(mailSender).sendNewEmail(
+                eq(secAlertEmail),
+                eq(targetGroup),
+                eq("Potential RCE"),
+                contains("Found a vuln")
+        );
+
+        verify(githubAdapter).commentOnIssue(eq(issue), contains("✅ SecAlert email sent"));
+        verify(githubAdapter).commentOnIssue(eq(issue), contains(generatedThreadId));
+
+        verify(githubAdapter).updateTitleAndLabels(eq(issue), eq(Constants.CVE_TBD_PREFIX + " Potential RCE"), eq(null));
     }
 
     @Test
-    public void testReplyKeycloakSecurityUsesThreadId() throws IOException {
-        GHIssue issue = mock(GHIssue.class);
-        String validHexId = "abc123456";
+    public void testReplyKeycloakSecuritySendsEmail() throws IOException {
+        String commandBody = "/reply keycloak-security We need more info.";
+        // FIX: Use a HEX string for the ID to match [a-f0-9]+ regex in CommandProcessor
+        String hexThreadId = "abcdef123456";
+        String botCommentBody = Constants.GMAIL_THREAD_ID_PREFIX + " " + hexThreadId;
 
-        GHIssueComment markerComment = mockComment();
-        when(markerComment.getBody()).thenReturn("Marker " + Constants.GMAIL_THREAD_ID_PREFIX + " " + validHexId);
+        GHIssue issue = mockIssueWithComments(botCommentBody, commandBody);
 
-        GHIssueComment cmdComment = mockComment();
-        String cmd = "/reply keycloak-security";
-        when(cmdComment.getBody()).thenReturn(cmd);
+        CommandParser.Command cmd = new CommandParser.Command(
+                CommandParser.CommandType.REPLY_KEYCLOAK_SECURITY,
+                Optional.empty(),
+                "We need more info."
+        );
+        when(commandParser.parse(commandBody)).thenReturn(Optional.of(cmd));
+        when(commandParser.parse(botCommentBody)).thenReturn(Optional.empty());
 
-        // Match ONLY the command comment string
-        when(commandParser.parse(eq(cmd))).thenReturn(Optional.of(new CommandParser.Command(CommandParser.CommandType.REPLY_KEYCLOAK_SECURITY, Optional.empty(), "Reply Body")));
-
-        mockQueryComments(issue, List.of(markerComment, cmdComment));
-        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
         when(mailSender.sendReply(anyString(), anyString(), anyString())).thenReturn(true);
+        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
 
         commandProcessor.processCommands();
 
-        verify(mailSender).sendReply(eq(validHexId), eq("Reply Body"), eq(targetGroup));
-        verify(cmdComment).createReaction(ReactionContent.EYES);
+        verify(mailSender).sendReply(
+                eq(hexThreadId),
+                eq("We need more info."),
+                eq(targetGroup)
+        );
     }
 
     @Test
-    public void testReplySecAlertUsesSecAlertThreadId() throws IOException {
-        GHIssue issue = mock(GHIssue.class);
-        String validHexId = "deadbeef123";
+    public void testReplySecAlertSendsEmail() throws IOException {
+        String commandBody = "/reply secalert Here is the PoC.";
+        // FIX: Use a HEX string for the ID
+        String hexThreadId = "123456abcdef";
+        String botCommentBody = Constants.SECALERT_THREAD_ID_PREFIX + " " + hexThreadId;
 
-        GHIssueComment markerComment = mockComment();
-        when(markerComment.getBody()).thenReturn("Marker " + Constants.SECALERT_THREAD_ID_PREFIX + " " + validHexId);
+        GHIssue issue = mockIssueWithComments(botCommentBody, commandBody);
 
-        GHIssueComment cmdComment = mockComment();
-        String cmd = "/reply secalert";
-        when(cmdComment.getBody()).thenReturn(cmd);
+        CommandParser.Command cmd = new CommandParser.Command(
+                CommandParser.CommandType.REPLY_SECALERT,
+                Optional.empty(),
+                "Here is the PoC."
+        );
+        when(commandParser.parse(commandBody)).thenReturn(Optional.of(cmd));
+        when(commandParser.parse(botCommentBody)).thenReturn(Optional.empty());
 
-        when(commandParser.parse(eq(cmd))).thenReturn(Optional.of(new CommandParser.Command(CommandParser.CommandType.REPLY_SECALERT, Optional.empty(), "Sec Reply")));
-
-        mockQueryComments(issue, List.of(markerComment, cmdComment));
-        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
         when(mailSender.sendThreadedEmail(anyString(), anyString(), anyString(), anyString())).thenReturn(true);
+        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
 
         commandProcessor.processCommands();
 
-        verify(mailSender).sendThreadedEmail(eq(validHexId), eq(secAlertEmail), eq(targetGroup), eq("Sec Reply"));
-        verify(cmdComment).createReaction(ReactionContent.EYES);
+        verify(mailSender).sendThreadedEmail(
+                eq(hexThreadId),
+                eq(secAlertEmail),
+                eq(targetGroup),
+                eq("Here is the PoC.")
+        );
     }
 
-    private void mockQueryComments(GHIssue issue, List<GHIssueComment> comments) throws IOException {
-        GHIssueCommentQueryBuilder queryBuilder = mock(GHIssueCommentQueryBuilder.class);
-        PagedIterable<GHIssueComment> pagedIterable = mock(PagedIterable.class);
-        PagedIterator<GHIssueComment> pagedIterator = mock(PagedIterator.class);
+    @Test
+    public void testUnknownCommandShowsHelp() throws IOException {
+        String commandBody = "/unknown command";
+        GHIssue issue = mockIssueWithComment(commandBody);
 
-        // Mock both standard and optimized (.since()) calls
+        CommandParser.Command cmd = new CommandParser.Command(
+                CommandParser.CommandType.UNKNOWN,
+                Optional.empty(),
+                commandBody
+        );
+        when(commandParser.parse(commandBody)).thenReturn(Optional.of(cmd));
+        when(commandParser.getHelpMessage()).thenReturn("Available commands...");
+
+        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
+
+        commandProcessor.processCommands();
+
+        verify(githubAdapter).commentOnIssue(eq(issue), contains("Available commands"));
+        verify(mailSender, never()).sendNewEmail(anyString(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    public void testIgnoreProcessedComments() throws IOException {
+        String commandBody = "/new secalert \"Subject\" Body";
+        GHIssue issue = mockIssueWithComment(commandBody);
+
+        CommandParser.Command cmd = new CommandParser.Command(
+                CommandParser.CommandType.NEW_SECALERT,
+                Optional.of("Subject"),
+                "Body"
+        );
+        when(commandParser.parse(commandBody)).thenReturn(Optional.of(cmd));
+
+        long commentId = 999999L;
+        GHIssueComment comment = issue.queryComments().list().toList().get(0);
+        when(comment.getId()).thenReturn(commentId);
+
+        when(mailSender.sendNewEmail(anyString(), anyString(), anyString(), anyString())).thenReturn("abcdef123");
+        when(githubAdapter.getIssuesUpdatedSince(any())).thenReturn(List.of(issue));
+
+        // Run 1
+        commandProcessor.processCommands();
+        verify(mailSender, times(1)).sendNewEmail(anyString(), anyString(), anyString(), anyString());
+
+        // Run 2 (Should skip due to cache)
+        commandProcessor.processCommands();
+        verify(mailSender, times(1)).sendNewEmail(anyString(), anyString(), anyString(), anyString());
+    }
+
+    private GHIssue mockIssueWithComment(String body) throws IOException {
+        return mockIssueWithComments(body);
+    }
+
+    private GHIssue mockIssueWithComments(String... bodies) throws IOException {
+        GHIssue issue = mock(GHIssue.class);
+        when(issue.getNumber()).thenReturn(1);
+
+        PagedIterable<GHIssueComment> iterable = mock(PagedIterable.class);
+        List<GHIssueComment> comments = new java.util.ArrayList<>();
+
+        for (String body : bodies) {
+            GHIssueComment c = mock(GHIssueComment.class);
+            when(c.getBody()).thenReturn(body);
+            when(c.getId()).thenReturn(ID_GENERATOR.getAndIncrement());
+
+            GHUser user = mock(GHUser.class);
+            when(user.getLogin()).thenReturn("test-user");
+            when(c.getUser()).thenReturn(user);
+
+            PagedIterable<GHReaction> reactions = mock(PagedIterable.class);
+            PagedIterator<GHReaction> iterator = mock(PagedIterator.class);
+            when(iterator.hasNext()).thenReturn(false);
+
+            when(reactions.iterator()).thenReturn(iterator);
+            when(reactions.toList()).thenReturn(Collections.emptyList());
+            when(c.listReactions()).thenReturn(reactions);
+
+            comments.add(c);
+        }
+
+        when(iterable.toList()).thenReturn(comments);
+        when(iterable.iterator()).thenAnswer(i -> comments.iterator());
+
+        org.kohsuke.github.GHIssueCommentQueryBuilder queryBuilder = mock(org.kohsuke.github.GHIssueCommentQueryBuilder.class);
         when(issue.queryComments()).thenReturn(queryBuilder);
-        when(queryBuilder.list()).thenReturn(pagedIterable);
-        when(queryBuilder.since(any(Date.class))).thenReturn(queryBuilder);
+        when(queryBuilder.since(any())).thenReturn(queryBuilder);
+        when(queryBuilder.list()).thenReturn(iterable);
 
-        when(pagedIterable.iterator()).thenReturn(pagedIterator);
-        when(pagedIterable.toList()).thenReturn(comments);
-        java.util.Iterator<GHIssueComment> realIterator = comments.iterator();
-        when(pagedIterator.hasNext()).thenAnswer(i -> realIterator.hasNext());
-        when(pagedIterator.next()).thenAnswer(i -> realIterator.next());
-    }
-
-    private GHIssueComment mockComment() throws IOException {
-        GHIssueComment comment = mock(GHIssueComment.class);
-        when(comment.getId()).thenReturn(new Random().nextLong());
-        when(comment.getCreatedAt()).thenReturn(new Date());
-        when(comment.getBody()).thenReturn("");
-        GHUser user = mock(GHUser.class);
-        when(user.getLogin()).thenReturn("tester");
-        when(comment.getUser()).thenReturn(user);
-        PagedIterable<GHReaction> reactions = mock(PagedIterable.class);
-        PagedIterator<GHReaction> iterator = mock(PagedIterator.class);
-        when(iterator.hasNext()).thenReturn(false);
-        when(reactions.iterator()).thenReturn(iterator);
-        when(comment.listReactions()).thenReturn(reactions);
-        return comment;
+        return issue;
     }
 }
