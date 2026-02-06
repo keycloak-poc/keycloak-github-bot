@@ -5,7 +5,6 @@ import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 import org.keycloak.gh.bot.GitHubInstallationProvider;
-import org.keycloak.gh.bot.utils.Labels;
 import org.kohsuke.github.GHIssue;
 import org.kohsuke.github.GHIssueState;
 import org.kohsuke.github.GHRepository;
@@ -100,7 +99,7 @@ public class GitHubAdapter {
         String repoName = gitHubProvider.getRepositoryFullName();
         // Query: repo:X label:kind/cve -label:status/jira-synced is:open
         String query = String.format("repo:%s label:%s -label:%s is:open",
-                repoName, Constants.KIND_CVE, Labels.STATUS_JIRA_SYNCED);
+                repoName, Constants.KIND_CVE, Constants.STATUS_JIRA_SYNCED);
 
         return gitHubProvider.getGitHub().searchIssues()
                 .q(query)

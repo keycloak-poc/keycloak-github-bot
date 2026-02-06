@@ -20,19 +20,18 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/**
- * Manages the ingestion of Gmail messages and their mapping to GitHub security issues.
- */
 @ApplicationScoped
 public class MailProcessor {
 
     private static final Logger LOG = Logger.getLogger(MailProcessor.class);
     private static final Pattern SIGNATURE_PATTERN = Pattern.compile("(?m)^--\\s*$|^You received this message because you are subscribed.*");
-    private static final Pattern CVE_PATTERN = Pattern.compile("CVE-\\d{4}-\\d+");
 
     @ConfigProperty(name = "google.group.target") String targetGroup;
     @ConfigProperty(name = "gmail.user.email") String botEmail;
-    @ConfigProperty(name = "email.target.secalert") String secAlertEmail;
+
+    @ConfigProperty(name = "email.sender.secalert") String secAlertEmail;
+    // New: Configurable Jira sender
+    @ConfigProperty(name = "email.sender.jira", defaultValue = "jira-issues@redhat.com") String jiraSenderEmail;
 
     @Inject GmailAdapter gmail;
     @Inject GitHubAdapter github;
@@ -94,9 +93,10 @@ public class MailProcessor {
     private void processCveUpdates(GHIssue issue, String from, String body) throws IOException {
         // Trusted sources that are allowed to update the CVE ID
         boolean isSecAlert = from != null && secAlertEmail != null && from.contains(secAlertEmail);
+        boolean isJira = from != null && jiraSenderEmail != null && from.contains(jiraSenderEmail);
 
-        if (isSecAlert || from.contains(Constants.REDHAT_JIRA_SENDER)) {
-            Matcher matcher = CVE_PATTERN.matcher(body);
+        if (isSecAlert || isJira) {
+            Matcher matcher = Constants.CVE_PATTERN.matcher(body);
             if (matcher.find()) {
                 String newCveId = matcher.group();
                 String currentTitle = issue.getTitle();
@@ -109,7 +109,7 @@ public class MailProcessor {
                     }
                     // Case 2: Correction - Replace an existing CVE ID if it differs
                     else {
-                        Matcher titleMatcher = CVE_PATTERN.matcher(currentTitle);
+                        Matcher titleMatcher = Constants.CVE_PATTERN.matcher(currentTitle);
                         if (titleMatcher.find()) {
                             String oldCveId = titleMatcher.group();
                             if (!oldCveId.equals(newCveId)) {

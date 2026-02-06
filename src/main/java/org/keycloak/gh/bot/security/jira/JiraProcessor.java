@@ -3,23 +3,19 @@ package org.keycloak.gh.bot.security.jira;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import org.jboss.logging.Logger;
-import org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue;
 import org.keycloak.gh.bot.security.common.Constants;
 import org.keycloak.gh.bot.security.common.GitHubAdapter;
-import org.keycloak.gh.bot.utils.Labels;
 import org.kohsuke.github.GHIssue;
 
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @ApplicationScoped
 public class JiraProcessor {
 
     private static final Logger LOG = Logger.getLogger(JiraProcessor.class);
-    private static final Pattern CVE_PATTERN = Pattern.compile("CVE-\\d{4}-\\d+");
     private static final String DESCRIPTION_HEADER = "## Description\n\n";
 
     @Inject GitHubAdapter github;
@@ -47,16 +43,17 @@ public class JiraProcessor {
         String title = issue.getTitle();
         if (title == null) return;
 
-        Matcher matcher = CVE_PATTERN.matcher(title);
+        // Use Centralized Regex
+        Matcher matcher = Constants.CVE_PATTERN.matcher(title);
         if (!matcher.find()) return;
 
         String cveId = matcher.group();
         LOG.debugf("Checking Jira for %s (Issue #%d)", cveId, issue.getNumber());
 
-        Optional<JiraIssue> jiraMatch = jira.findIssueByCve(cveId);
+        Optional<org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue> jiraMatch = jira.findIssueByCve(cveId);
 
         if (jiraMatch.isPresent()) {
-            JiraIssue jiraIssue = jiraMatch.get();
+            org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue jiraIssue = jiraMatch.get();
             try {
                 updateGithubIssue(issue, cveId, jiraIssue);
             } catch (IOException e) {
@@ -65,17 +62,13 @@ public class JiraProcessor {
         }
     }
 
-    private void updateGithubIssue(GHIssue issue, String cveId, JiraIssue jiraIssue) throws IOException {
-        // Parse & Clean Data
+    private void updateGithubIssue(GHIssue issue, String cveId, org.keycloak.gh.bot.jira.JiraAdapter.JiraIssue jiraIssue) throws IOException {
         String newTitle = parser.parseTitle(jiraIssue.summary());
         String extractedDesc = parser.parseDescription(jiraIssue.description());
 
-        // Add Markdown header
         String finalBody = DESCRIPTION_HEADER + extractedDesc;
-
         String currentBody = issue.getBody() != null ? issue.getBody() : "";
 
-        // Detect changes
         boolean titleChanged = !issue.getTitle().equals(newTitle) && !newTitle.isBlank();
         boolean descChanged = !currentBody.equals(finalBody) && !extractedDesc.isBlank();
 
@@ -90,11 +83,11 @@ public class JiraProcessor {
             // Ensure Kind/CVE label exists
             issue.addLabels(Constants.KIND_CVE);
 
-            // Mark as Synced so we don't query it again (Optimization)
-            issue.addLabels(Labels.STATUS_JIRA_SYNCED);
+            // Mark as synced using the constant from Constants.java
+            issue.addLabels(Constants.STATUS_JIRA_SYNCED);
 
-            LOG.infof("🔄 Synced #%d from Jira %s. TitleUpdated=%s, BodyUpdated=%s, Marked as %s",
-                    issue.getNumber(), jiraIssue.key(), titleChanged, descChanged, Labels.STATUS_JIRA_SYNCED);
+            LOG.infof("🔄 Synced #%d from Jira %s. TitleUpdated=%s, BodyUpdated=%s",
+                    issue.getNumber(), jiraIssue.key(), titleChanged, descChanged);
         }
     }
 }

@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
@@ -23,44 +24,49 @@ public class JiraAdapter {
 
     private static final Logger LOG = Logger.getLogger(JiraAdapter.class);
 
-    @ConfigProperty(name = "jira.url")
-    Optional<String> jiraUrl;
-
-    @ConfigProperty(name = "jira.pat")
-    Optional<String> jiraToken;
-
+    private final String jiraUrl;
+    private final String jiraToken;
+    private final Duration timeout;
     private final HttpClient client;
 
-    public JiraAdapter() {
+    @Inject
+    public JiraAdapter(
+            @ConfigProperty(name = "jira.url") Optional<String> jiraUrl,
+            @ConfigProperty(name = "jira.pat") Optional<String> jiraToken,
+            @ConfigProperty(name = "bot.jira.timeout", defaultValue = "10s") Duration timeout) {
+
+        this.jiraUrl = jiraUrl.orElse(null);
+        this.jiraToken = jiraToken.orElse(null);
+        this.timeout = timeout;
+
+        // Build client with the configured timeout for connections
         this.client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
+                .connectTimeout(timeout)
                 .build();
     }
 
     public record JiraIssue(String key, String summary, String description) {}
 
     public Optional<JiraIssue> findIssueByCve(String cveId) {
-        if (jiraUrl.isEmpty() || jiraToken.isEmpty()) {
+        if (jiraUrl == null || jiraToken == null) {
             LOG.warn("Jira integration is disabled. Missing 'jira.url' or 'jira.pat' configuration.");
             return Optional.empty();
         }
 
         try {
-            // 1. Construct JQL
             String jql = String.format(
                     "project IN (RHBK, RHSSO) AND status IN (Open, Reopened, New, Review) AND (summary ~ \"%s\" OR description ~ \"%s\")",
                     cveId, cveId
             );
 
-            // 2. Build URL with maxResults=1
             String encodedJql = URLEncoder.encode(jql, StandardCharsets.UTF_8);
-            URI uri = URI.create(jiraUrl.get() + "/rest/api/2/search?maxResults=1&fields=summary,description&jql=" + encodedJql);
+            URI uri = URI.create(jiraUrl + "/rest/api/2/search?maxResults=1&fields=summary,description&jql=" + encodedJql);
 
-            // 3. Send Request
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(uri)
-                    .header("Authorization", "Bearer " + jiraToken.get())
+                    .header("Authorization", "Bearer " + jiraToken)
                     .header("Accept", "application/json")
+                    .timeout(timeout) // Apply timeout to the request as well
                     .GET()
                     .build();
 
@@ -89,7 +95,6 @@ public class JiraAdapter {
                 return Optional.empty();
             }
 
-            // We only requested 1 result, so take the first
             JsonObject issue = issues.get(0).getAsJsonObject();
             String key = issue.get("key").getAsString();
 

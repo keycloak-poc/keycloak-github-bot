@@ -1,18 +1,19 @@
 package org.keycloak.gh.bot.jira;
 
 import jakarta.enterprise.context.ApplicationScoped;
+import org.keycloak.gh.bot.security.common.Constants;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @ApplicationScoped
 public class JiraIssueParser {
 
-    private static final Pattern CVE_PATTERN = Pattern.compile("CVE-\\d{4}-\\d+");
+    // Removed redundant local CVE_PATTERN
     private static final Pattern BUILD_SUFFIX = Pattern.compile("\\[.*?\\]$");
 
     // Generic Prefix Regex:
     // Matches any sequence of chars (alphanumeric, dash, dot, slash) ending in a colon.
-    // Examples: "Keycloak:", "rhbk/keycloak-rhel9:", "RHSSO-7.6:"
     private static final Pattern GENERIC_PREFIX = Pattern.compile("^([\\w\\-\\.\\/]+):\\s+");
 
     // Description extraction markers
@@ -22,8 +23,8 @@ public class JiraIssueParser {
     public String parseTitle(String rawTitle) {
         if (rawTitle == null || rawTitle.isBlank()) return "";
 
-        // 1. Extract CVE ID
-        Matcher cveMatcher = CVE_PATTERN.matcher(rawTitle);
+        // 1. Extract CVE ID using centralized constant
+        Matcher cveMatcher = Constants.CVE_PATTERN.matcher(rawTitle);
         String cveId = cveMatcher.find() ? cveMatcher.group() : "";
 
         // 2. Remove CVE ID and "EMBARGOED" noise
